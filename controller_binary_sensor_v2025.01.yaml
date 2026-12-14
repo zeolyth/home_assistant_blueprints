@@ -3,20 +3,21 @@ blueprint:
   name: Advanced Controller for Binary (On/Off) Sensor - v2025.01
   description: |
     Automation for executing on and off actions for any binary sensor, for example motion or presence detectors.
+    
     The blueprint uses entities and does not depend on the integration.
     
     **Inputs marked with * are mandatory.**
     
     Trun off the *"Off" state unique actions / Enbale controller event for "off" state* toggle if you dont want to send a turn off signal to the controlled device(s)
     
-    Automations created with this blueprint can be connected with one or more of my [zeolyth](https://github.com/zeolyth/home_assistant_blueprints/) or [Awesome HA Blueprints'](https://epmatt.github.io/awesome-ha-blueprints/docs/blueprints/hooks) hooks.
+    Automations created with this blueprint can be connected with one or more of my [zeolyth](https://github.com/zeolyth/home_assistant_blueprints/) hooks.
     Hooks allow to easily create controller-based automations for interacting with media players, lights, covers and more.
     
     This blueprint uses regions and therefore is only compatible with HA version 2024.6 and newer.
     
     The script is based on the [Awesome HA Blueprints](https://epmatt.github.io/awesome-ha-blueprints) project.
     
-    Version: 2025.01-2025.02.23
+    Version: 2025.01-2026.12.14
   source_url: https://github.com/zeolyth/home_assistant_blueprints/blob/main/controller_binary_sensor_v2025.01.yaml
   domain: automation
   homeassistant:
@@ -92,12 +93,10 @@ blueprint:
             action:
 # Automation schema
 variables:
-  # build data to send within a controller event
-  controller_entity: !input controller_entity
-  controller_id: '{{controller_entity}}'
-  motion_sensor: !input motion_sensor
   controller_model_standard: Binary Sensor
   controller_model_motion: Motion Sensor
+  controller_entity: !input controller_entity
+  motion_sensor: !input motion_sensor
   # state variables
   state_on_trigger: !input state_on_trigger
   state_off_trigger: !input state_off_trigger
@@ -115,6 +114,13 @@ trigger:
 condition:
   - condition: and
     conditions:
+      # check that both states exist (entity not just created or removed)
+      # and ignore transitions from or to unavailable/unknown, e.g. after a restart or a zigbee reconnect
+      - condition: template
+        value_template: >-
+          {{ trigger.event.data.new_state is not none and trigger.event.data.old_state is not none
+             and trigger.event.data.old_state.state not in ["unavailable", "unknown"]
+             and trigger.event.data.new_state.state not in ["unavailable", "unknown"] }}
       # check that the state change event is not empty
       - condition: template
         value_template: >-
@@ -137,7 +143,7 @@ action:
             then:
               - event: !input event_id
                 event_data:
-                  controller: '{{ controller_id }}'
+                  controller: !input controller_entity
                   action: state_on
                   model: '{{ controller_model_motion if motion_sensor else controller_model_standard }}'
           # run the custom action
@@ -153,7 +159,7 @@ action:
             then:
               - event: !input event_id
                 event_data:
-                  controller: '{{ controller_id }}'
+                  controller: !input controller_entity
                   action: state_off
                   model: '{{ controller_model_motion if motion_sensor else controller_model_standard }}'
           # run the custom action
