@@ -317,7 +317,7 @@ action:
                   if core_check_complete else 'started, should be done soon.' }}
               {% endif %}
               {{ '<br>' ~ summary if summary is string }}
-            url: /config/updates?historyBack=1&more-info-entity-id={{ entity_id }}&more-info-view=info
+            url: /config/updates?more-info-entity-id={{ entity_id }}&more-info-view=info
             data:
               tag: *tag-from-entity
               channel: !input notification_channel
