@@ -20,8 +20,7 @@ blueprint:
       name: Use the list as exclusion list
       description: >-
         Off: only the update entities in the list below are watched.
-        On: every update entity is watched, except the ones in the list below
-        (they are left out of the reminders as well).
+        On: every update entity is watched, except the ones in the list below.
         NOTE: In exclusion mode the automation listens to all state changes and filters them
         with a condition, so its trace list fills up with runs that stopped at the condition.
       default: false
@@ -54,13 +53,22 @@ blueprint:
       name: Reminder hours
       description: >-
         If provided, will send reminders for pending updates every x hours.
-        NOTE: This will remind you about any pending updates every x hours, not just the
-        ones listed in `update_entities`. So even if you dont list every update entity
-        there you can still get notified pretty soon after an update.
+        NOTE: By default this will remind you about any pending updates every x hours, not just the
+        watched ones. So even if you dont watch every update entity you can still get notified
+        pretty soon after an update. Switch on "Reminders only for watched entities" to change that.
       default: '3'
       selector:
         select:
           options: ['None', '1', '2', '3', '6', '12', '24']
+    reminders_watched_only:
+      name: Reminders only for watched entities
+      description: >-
+        Off: reminders are sent for every pending update.
+        On: reminders are sent only for the watched update entities (the ones in the list, or
+        the ones not in the list if the exclusion list switch is on).
+      default: false
+      selector:
+        boolean:
     take_backup:
       name: Take backup
       description: Do a partial backup before updating if able
@@ -229,6 +237,7 @@ variables:
   state_entity_id: >-
     {{ trigger.event.data.entity_id if trigger.id == 'any_update' else trigger.entity_id | default('') }}
   mobile_app_device: !input mobile_app_device
+  reminders_watched_only: !input reminders_watched_only
   send_to_ha: !input send_to_ha
   _changelog_urls: !input changelog_urls
   changelog_urls: "{{ _changelog_urls if _changelog_urls is mapping else {} }}"
@@ -443,11 +452,17 @@ action:
         - alias: Get all pending, unstarted updates
           variables:
             updates: >-
-              {{ states.update
+              {% set pending = states.update
                   | selectattr('state', 'eq', 'on')
                   | rejectattr('attributes.in_progress', 'true')
-                  | rejectattr('entity_id', 'in', update_entities if exclude_mode else [])
-                  | map(attribute='entity_id') | list }}
+                  | map(attribute='entity_id') | list %}
+              {% if not reminders_watched_only %}
+                {{ pending }}
+              {% elif exclude_mode %}
+                {{ pending | reject('in', update_entities) | list }}
+              {% else %}
+                {{ pending | select('in', update_entities) | list }}
+              {% endif %}
         - alias: Loop over updates and send reminder
           repeat:
             count: "{{ updates | count }}"
