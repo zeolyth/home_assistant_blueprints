@@ -9,18 +9,31 @@ blueprint:
 
     Based on the [Update notifications](https://gist.github.com/mdegat01/13d91bc293e8b98cba2c9ee932527dea) blueprint by mdegat01.
 
-    Version: 2026.01-2026.12.20
+    Version: 2026.01-2026.12.22
   source_url: https://github.com/zeolyth/home_assistant_blueprints/blob/main/update_notifications_v2026.01.yaml
   author: zeolyth
   homeassistant:
-    min_version: '2022.4.0'
+    min_version: '2024.10.0'
   domain: automation
   input:
+    exclude_mode:
+      name: Use the list as exclusion list
+      description: >-
+        Off: only the update entities in the list below are watched.
+        On: every update entity is watched, except the ones in the list below
+        (they are left out of the reminders as well).
+        NOTE: In exclusion mode the automation listens to all state changes and filters them
+        with a condition, so its trace list fills up with runs that stopped at the condition.
+      default: false
+      selector:
+        boolean:
     update_entities:
       name: Update entities
       description: >-
         List of update entities to watch for updates on and be notified as soon
-        as one is available.
+        as one is available. If the exclusion list switch above is on, these are the
+        update entities that are NOT watched.
+      default: []
       selector:
         entity:
           domain: update
@@ -60,7 +73,8 @@ blueprint:
         If true, this automation will start the `check configuration` addon when a core update is available.
         The notification will initially say config check is running and then update when it completes. Check
         that addon's logs for the result.
-        WARNING: You must list your update entity for core in `update_entities` to use this feature.
+        WARNING: Your update entity for core must be watched to use this feature (listed in `update_entities`,
+        or not listed there if the exclusion list switch is on).
       default: false
       selector:
         boolean:
@@ -112,22 +126,30 @@ trigger_variables:
   reminder_hours: "{{ _reminder_hours | default(0) | int(0) }}"
   run_config_check: !input run_config_check
   update_entities: !input update_entities
+  exclude_mode: !input exclude_mode
 trigger:
   - id: new
     platform: state
     entity_id: !input update_entities
     to: 'on'
+    enabled: "{{ not exclude_mode }}"
   - id: started
     platform: state
     entity_id: !input update_entities
     attribute: in_progress
     from: false
     to: true
+    enabled: "{{ not exclude_mode }}"
   - id: done
     platform: state
     entity_id: !input update_entities
     from: 'on'
     to: 'off'
+    enabled: "{{ not exclude_mode }}"
+  - id: any_update
+    platform: event
+    event_type: state_changed
+    enabled: "{{ exclude_mode }}"
   - id: install
     platform: event
     event_type: mobile_app_notification_action
@@ -152,8 +174,9 @@ trigger:
     platform: template
     value_template: &core-check-complete >-
       {% set ns = namespace(core=none) %}
-      {% for u in integration_entities('hassio') | select('in', update_entities)
-              if (device_attr(u, 'identifiers') | first)[1] == 'core' %}
+      {% for u in integration_entities('hassio') | select('search', '^update[.]')
+              if (u in update_entities) != exclude_mode
+                and (device_attr(u, 'identifiers') | first)[1] == 'core' %}
           {% set ns.core = u %}
       {% endfor %}
       {% if run_config_check and ns.core is string and expand(ns.core) | first | attr('state') == 'on' %}
@@ -177,7 +200,34 @@ trigger:
     event_type: mobile_app_notification_action
     event_data:
       action: URI
+condition:
+  - alias: In exclusion mode only go on for relevant changes of update entities that are not excluded
+    condition: template
+    value_template: >-
+      {% if trigger.id != 'any_update' %}
+        {{ true }}
+      {% else %}
+        {% set e = trigger.event.data.entity_id %}
+        {% set o = trigger.event.data.old_state %}
+        {% set n = trigger.event.data.new_state %}
+        {{ e.startswith('update.') and e not in update_entities and n is not none and (
+            (n.state == 'on' and (o is none or o.state != 'on'))
+            or (o is not none and o.state == 'on' and n.state == 'off')
+            or (o is not none and o.attributes.in_progress == false and n.attributes.in_progress == true)) }}
+      {% endif %}
 variables:
+  trigger_kind: >-
+    {% if trigger.id != 'any_update' %}
+      {{ trigger.id }}
+    {% else %}
+      {% set o = trigger.event.data.old_state %}
+      {% set n = trigger.event.data.new_state %}
+      {% if o is not none and o.state == 'on' and n.state == 'off' %}done
+      {% elif n.state == 'on' and (o is none or o.state != 'on') %}new
+      {% else %}started{% endif %}
+    {% endif %}
+  state_entity_id: >-
+    {{ trigger.event.data.entity_id if trigger.id == 'any_update' else trigger.entity_id | default('') }}
   mobile_app_device: !input mobile_app_device
   send_to_ha: !input send_to_ha
   _changelog_urls: !input changelog_urls
@@ -210,7 +260,7 @@ variables:
 action:
   choose:
     - alias: Install update action
-      conditions: "{{ trigger.id in ['install', 'install_ios'] }}"
+      conditions: "{{ trigger_kind in ['install', 'install_ios'] }}"
       sequence:
         - variables:
             entity_id: &tag-to-entity >-
@@ -224,17 +274,17 @@ action:
               {% set ids = (device_attr(entity_id, 'identifiers') or [['', '']]) | first %}
               {{ take_backup and ids[0] == 'hassio' and ids[1] not in ['supervisor', 'OS'] }}
     - alias: Skip update action
-      conditions: "{{ trigger.id in ['skip', 'skip_ios'] }}"
+      conditions: "{{ trigger_kind in ['skip', 'skip_ios'] }}"
       sequence:
         service: update.skip
         data:
           entity_id: *tag-to-entity
     - alias: Update completed
-      conditions: "{{ trigger.id == 'done' }}"
+      conditions: "{{ trigger_kind == 'done' }}"
       sequence:
         - &id-from-state-trigger
           variables:
-            entity_id: "{{ trigger.entity_id }}"
+            entity_id: "{{ state_entity_id }}"
         - &dismiss-variables
           variables:
             message: clear_notification
@@ -269,7 +319,7 @@ action:
               data:
                 notification_id: *tag-from-entity
     - alias: On startup, dismiss core and os notifications as they occurred while off
-      conditions: "{{ trigger.id == 'ha_start' }}"
+      conditions: "{{ trigger_kind == 'ha_start' }}"
       sequence:
         - alias: Dismiss core update notification if off
           choose:
@@ -290,7 +340,7 @@ action:
               - *send-to-mobile-devices
               - *dismiss-from-ha
     - alias: New update available
-      conditions: "{{ trigger.id == 'new' }}"
+      conditions: "{{ trigger_kind == 'new' }}"
       sequence:
         - *id-from-state-trigger
         - &update-variables
@@ -359,7 +409,7 @@ action:
             addon: core_check_config
     - alias: Emulate sticky on IOS by recreating the notification
       conditions:
-        - "{{ trigger.id == 'sticky_ios' }}"
+        - "{{ trigger_kind == 'sticky_ios' }}"
         - "{{ trigger.event.data.action_data is mapping and trigger.event.data.action_data.tag is string }}"
         - "{{ is_state('update.' ~ trigger.event.data.action_data.tag, 'on') }}"
       sequence:
@@ -369,7 +419,7 @@ action:
         - *send-to-mobile-devices
         - *send-to-ha
     - alias: Core check addon completed
-      conditions: "{{ trigger.id == 'core_check' }}"
+      conditions: "{{ trigger_kind == 'core_check' }}"
       sequence:
         - variables:
             entity_id: "{{ core_update_entity }}"
@@ -377,7 +427,7 @@ action:
         - *send-to-mobile-devices-time-check
         - *send-to-ha
     - alias: Update started
-      conditions: "{{ trigger.id == 'started' }}"
+      conditions: "{{ trigger_kind == 'started' }}"
       sequence:
         - *id-from-state-trigger
         - *update-variables
@@ -396,6 +446,7 @@ action:
               {{ states.update
                   | selectattr('state', 'eq', 'on')
                   | rejectattr('attributes.in_progress', 'true')
+                  | rejectattr('entity_id', 'in', update_entities if exclude_mode else [])
                   | map(attribute='entity_id') | list }}
         - alias: Loop over updates and send reminder
           repeat:
