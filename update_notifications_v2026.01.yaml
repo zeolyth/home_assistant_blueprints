@@ -7,6 +7,10 @@ blueprint:
     The Updates button of the notification (shown on long press on iOS) opens the Updates page itself (/config/updates).
     Update entities without a device (e.g. blueprint updates) are handled as well.
 
+    The update entity list can be used as a list of entities to watch, or (with the exclusion list switch)
+    as a list of entities not to watch. To be notified about every update, switch the exclusion list on
+    and leave the list empty: new update entities are then watched automatically.
+
     Based on the [Update notifications](https://gist.github.com/mdegat01/13d91bc293e8b98cba2c9ee932527dea) blueprint by mdegat01.
 
     Version: 2026.01-2026.12.22
@@ -21,6 +25,7 @@ blueprint:
       description: >-
         Off: only the update entities in the list below are watched.
         On: every update entity is watched, except the ones in the list below.
+        TIP: To be notified about every update, switch this on and leave the list empty.
         NOTE: In exclusion mode the automation listens to all state changes and filters them
         with a condition, so its trace list fills up with runs that stopped at the condition.
       default: false
