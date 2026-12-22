@@ -11,6 +11,9 @@ blueprint:
     as a list of entities not to watch. To be notified about every update, switch the exclusion list on
     and leave the list empty: new update entities are then watched automatically.
 
+    Updates that were already pending are not notified again when Home Assistant restarts.
+    An update that appears during a restart is only covered by the reminders, if they are enabled.
+
     Based on the [Update notifications](https://gist.github.com/mdegat01/13d91bc293e8b98cba2c9ee932527dea) blueprint by mdegat01.
 
     Version: 2026.01-2026.12.22
@@ -141,9 +144,11 @@ trigger_variables:
   update_entities: !input update_entities
   exclude_mode: !input exclude_mode
 trigger:
+  # only from "off": after a restart pending updates come back from unavailable/unknown, they are not new
   - id: new
     platform: state
     entity_id: !input update_entities
+    from: 'off'
     to: 'on'
     enabled: "{{ not exclude_mode }}"
   - id: started
@@ -224,7 +229,7 @@ condition:
         {% set o = trigger.event.data.old_state %}
         {% set n = trigger.event.data.new_state %}
         {{ e.startswith('update.') and e not in update_entities and n is not none and (
-            (n.state == 'on' and (o is none or o.state != 'on'))
+            (o is not none and o.state == 'off' and n.state == 'on')
             or (o is not none and o.state == 'on' and n.state == 'off')
             or (o is not none and o.attributes.in_progress == false and n.attributes.in_progress == true)) }}
       {% endif %}
@@ -236,7 +241,7 @@ variables:
       {% set o = trigger.event.data.old_state %}
       {% set n = trigger.event.data.new_state %}
       {% if o is not none and o.state == 'on' and n.state == 'off' %}done
-      {% elif n.state == 'on' and (o is none or o.state != 'on') %}new
+      {% elif o is not none and o.state == 'off' and n.state == 'on' %}new
       {% else %}started{% endif %}
     {% endif %}
   state_entity_id: >-
